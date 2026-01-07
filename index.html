@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Axe</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body {
+    margin:0; padding:0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background:#121212; color:#fff; display:flex; flex-direction:column; height:100vh;
+}
+header {
+    background:#1F1F1F; padding:15px; text-align:center; font-size:1.6em; font-weight:bold;
+    letter-spacing:1px; color:#4CAF50; box-shadow:0 2px 5px rgba(0,0,0,0.5);
+}
+#main { flex:1; display:flex; overflow:hidden; }
+
+/* Список пользователей */
+#users {
+    width:180px; background:#1E1E1E; padding:10px; overflow-y:auto;
+    border-right:1px solid #333; box-sizing:border-box; transition:0.3s;
+}
+.user {
+    display:flex; align-items:center; margin-bottom:10px; font-size:0.9em; transition:0.2s;
+}
+.user:hover { background:rgba(255,255,255,0.05); border-radius:8px; }
+.avatar {
+    width:36px; height:36px; border-radius:50%; background:#555; margin-right:10px;
+    display:flex; align-items:center; justify-content:center; font-size:0.9em; font-weight:bold; color:#fff; box-shadow:0 1px 3px rgba(0,0,0,0.5);
+}
+.online { border:2px solid #4CAF50; }
+.offline { border:2px solid #888; }
+
+/* Чат */
+#chatContainer { flex:1; display:flex; flex-direction:column; background:#121212; }
+#chat {
+    flex:1; overflow-y:auto; padding:12px; display:flex; flex-direction:column;
+}
+.message {
+    max-width:70%; padding:10px 14px; margin:6px 0; border-radius:20px; word-wrap:break-word;
+    animation: fadeIn 0.3s; box-shadow:0 2px 4px rgba(0,0,0,0.3);
+}
+.own { align-self:flex-end; background:#4CAF50; color:white; border-bottom-right-radius:4px; }
+.other { align-self:flex-start; background:#2A2A2A; color:#fff; border-bottom-left-radius:4px; }
+
+/* Input */
+#inputContainer { display:flex; padding:10px; background:#1F1F1F; border-top:1px solid #333; }
+input {
+    flex:1; margin-right:6px; background:#2A2A2A; color:#fff; padding:12px;
+    border-radius:12px; border:none; font-size:1em; outline:none; transition:0.2s;
+}
+input:focus { background:#333; }
+button {
+    background:#4CAF50; color:white; cursor:pointer; transition:0.3s; border:none; border-radius:12px;
+    padding:12px 18px; font-weight:bold;
+}
+button:hover { background:#45a049; }
+
+@keyframes fadeIn { from {opacity:0; transform: translateY(10px);} to {opacity:1; transform: translateY(0);} }
+</style>
+</head>
+<body>
+
+<header>Axe</header>
+<div id="main">
+    <div id="users"></div>
+    <div id="chatContainer">
+        <div id="chat"></div>
+        <div id="inputContainer">
+            <input id="msg" placeholder="Введите сообщение...">
+            <button onclick="send()">Отправить</button>
+        </div>
+    </div>
+</div>
+
+<script>
+// Вставь сюда свой URL сервера Render
+const ws = new WebSocket("https://axe-7jrx.onrender.com");
+
+const chat = document.getElementById("chat");
+const msgInput = document.getElementById("msg");
+const usersDiv = document.getElementById("users");
+
+// Случайный ID и цвет для пользователя
+const myId = Math.floor(Math.random() * 100000);
+const myColor = '#' + Math.floor(Math.random() * 16777215).toString(16);
+let myName = prompt("Введите ваше имя", "User" + myId) || "User" + myId;
+
+// Список пользователей
+let users = {};
+
+// Проверяем разрешение на уведомления
+if(Notification.permission !== "granted") {
+    Notification.requestPermission();
+}
+
+// Флаг активности вкладки
+let isActive = true;
+window.addEventListener("focus", () => isActive = true);
+window.addEventListener("blur", () => isActive = false);
+
+// Обновление списка пользователей с аватарками и онлайн/оффлайн
+function updateUsers() {
+    usersDiv.innerHTML = '';
+    Object.values(users).forEach(u => {
+        const div = document.createElement('div');
+        div.className = 'user';
+        const av = document.createElement('div');
+        av.className = 'avatar ' + (u.online ? 'online' : 'offline');
+        av.style.background = u.color || '#555';
+        av.textContent = (u.name[0] || '?').toUpperCase();
+        div.appendChild(av);
+        const name = document.createElement('span');
+        name.textContent = u.name;
+        div.appendChild(name);
+        usersDiv.appendChild(div);
+    });
+}
+
+// Подсветка пользователя при новом сообщении
+function highlightUser(senderId) {
+    const userDivs = usersDiv.children;
+    for(let div of userDivs) {
+        const nameSpan = div.querySelector('span');
+        if(!nameSpan) continue;
+        if(users[senderId] && nameSpan.textContent === users[senderId].name) {
+            div.style.background = "rgba(76, 175, 80, 0.3)";
+            setTimeout(() => { div.style.background = ""; }, 1500);
+        }
+    }
+}
+
+// Получение сообщений
+ws.onmessage = e => {
+    try {
+        const data = JSON.parse(e.data);
+        if(data.type === 'users') {
+            users = data.users;
+            updateUsers();
+            return;
+        }
+
+        const div = document.createElement("div");
+        div.className = "message";
+        if(data.sender === myId) div.classList.add("own");
+        else div.classList.add("other");
+        div.textContent = data.text;
+        chat.appendChild(div);
+        chat.scrollTop = chat.scrollHeight;
+
+        // Подсветка пользователя, если сообщение от другого
+        if(data.sender !== myId) {
+            highlightUser(data.sender);
+
+            // Уведомление о новом сообщении
+            if(!isActive && Notification.permission === "granted") {
+                new Notification(data.name, { body: data.text, icon: "" });
+            }
+        }
+
+    } catch(err) {
+        const div = document.createElement("div");
+        div.className = "message other";
+        div.textContent = e.data;
+        chat.appendChild(div);
+        chat.scrollTop = chat.scrollHeight;
+    }
+};
+
+ws.onopen = () => { console.log("Соединение с сервером установлено ✅"); };
+
+// Отправка сообщения
+function send() {
+    const text = msgInput.value.trim();
+    if(!text) return;
+    const payload = { type:'message', sender:myId, text, name:myName, color:myColor };
+    ws.send(JSON.stringify(payload));
+    msgInput.value = "";
+}
+
+// Отправка по Enter
+msgInput.addEventListener("keydown", function(e) {
+    if(e.key === "Enter") {
+        e.preventDefault();
+        send();
+    }
+});
+</script>
+
+</body>
+</html>
